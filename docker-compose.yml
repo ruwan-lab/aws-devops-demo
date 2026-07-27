@@ -1,0 +1,51 @@
+# docker-compose.yml — Local development and testing orchestration
+#
+# Run from the project root:
+#   docker compose up --build        Build and start
+#   docker compose up -d             Detached mode
+#   docker compose down              Stop and remove containers
+#   docker compose down -v           Also remove volumes (data, logs)
+#   docker compose logs -f backend   Follow backend logs
+
+services:
+  backend:
+    # Build context is the backend/ directory
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    # Container name for easy reference
+    container_name: devops-demo-backend
+
+    # Port mapping — host:container
+    ports:
+      - '3000:3000'
+
+    # Environment variables — loaded from .env file in the backend directory
+    env_file:
+      - ./backend/.env
+
+    # Override / fallback environment variables
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+
+    # Mount volumes for hot-reload during development:
+    #   - Source code → edits appear instantly without rebuild
+    #   - Data directory → tasks survive container restarts
+    #   - Logs directory → persistent log files accessible from the host
+    volumes:
+      - ./backend/src:/app/src:ro
+      - ./backend/data:/app/data
+      - ./backend/logs:/app/logs
+
+    # Restart policy — keeps the service alive
+    restart: unless-stopped
+
+    # Health check — Docker Compose can use this for `depends_on` conditions
+    healthcheck:
+      test: ['CMD', 'wget', '--no-verbose', '--tries=1', '--spider', 'http://localhost:3000/api/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

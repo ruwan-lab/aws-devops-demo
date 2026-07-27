@@ -1,0 +1,53 @@
+# Node.js
+backend/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment
+.env
+.env.local
+.env.production
+backend/.env
+
+# Logs
+logs/
+*.log
+backend/logs/*.log
+backend/logs/*.log.*
+
+# Data
+data/
+*.json
+backend/data/*.json
+!backend/data/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Coverage
+coverage/
+backend/coverage/
+
+# Docker
+.docker/
+
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfvars
+
+# Diagnostic scripts
+backend/diag.mjs
+backend/repro.mjs
+backend/repro2.mjs
+backend/e2e.mjs
