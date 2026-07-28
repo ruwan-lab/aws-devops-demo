@@ -23,8 +23,11 @@ import logger from '../config/logger.js';
 export async function getAllTasks() {
   const [err, tasks] = await taskRepo.findAll();
   if (err) {
-    logger.error('Failed to retrieve tasks', { error: err.message });
-    return { success: false, error: 'Failed to retrieve tasks', statusCode: 500 };
+    const message = process.env.NODE_ENV === 'development'
+      ? `Failed to retrieve tasks: ${err.message}`
+      : 'Failed to retrieve tasks';
+    logger.error(message, { error: err.message });
+    return { success: false, error: message, statusCode: 500 };
   }
   return { success: true, data: tasks, statusCode: 200 };
 }

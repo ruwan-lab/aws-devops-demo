@@ -1,4 +1,4 @@
-// src/server.js — Application entry point
+// src/server.js — Application entry point (Stage 2)
 //
 // Bootstraps the Express app, ensures required directories exist, and
 // starts the HTTP server. This file is NOT imported by tests — they use
@@ -22,9 +22,9 @@ async function ensureDirectories() {
   for (const dir of dirs) {
     try {
       await mkdir(dir, { recursive: true });
-      logger.debug('Directory ensured', { path: dir });
+      logger.debug('directory ensured', { path: dir });
     } catch (err) {
-      logger.warn('Could not create directory', { path: dir, error: err.message });
+      logger.warn('could not create directory', { path: dir, error: err.message });
     }
   }
 }
@@ -34,7 +34,7 @@ async function ensureDirectories() {
  * Closes the HTTP server and gives in-flight requests time to complete.
  */
 function setupGracefulShutdown(server) {
-  const shutdown = async (signal) => {
+  const shutdown = (signal) => {
     logger.info(`${signal} received — shutting down gracefully`);
     server.close(() => {
       logger.info('HTTP server closed');
@@ -43,9 +43,9 @@ function setupGracefulShutdown(server) {
 
     // Force exit after 10 seconds if the server hasn't closed
     setTimeout(() => {
-      logger.error('Forced shutdown after timeout');
+      logger.error('forced shutdown after timeout');
       process.exit(1);
-    }, 10000);
+    }, 10000).unref();
   };
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -57,15 +57,14 @@ function setupGracefulShutdown(server) {
 // =============================================================================
 
 process.on('unhandledRejection', (reason) => {
-  logger.error('Unhandled Promise rejection', {
-    error: reason?.message || reason,
+  logger.error('unhandled promise rejection', {
+    error: reason?.message || String(reason),
     stack: reason?.stack,
   });
-  // Don't exit — let the process recover if possible
 });
 
 process.on('uncaughtException', (err) => {
-  logger.error('Uncaught exception — exiting', {
+  logger.error('uncaught exception — exiting', {
     error: err.message,
     stack: err.stack,
   });
@@ -82,15 +81,14 @@ async function main() {
   const app = createApp();
 
   const server = app.listen(config.app.port, config.app.host, () => {
-    logger.info('Application started', {
+    logger.info('application started', {
       name: config.app.name,
       version: config.app.version,
       environment: config.app.env,
       host: config.app.host,
       port: config.app.port,
-    });
-    logger.info('Health check available', {
-      url: `http://${config.app.host}:${config.app.port}/api/health`,
+      nodeVersion: process.version,
+      pid: process.pid,
     });
   });
 
@@ -98,6 +96,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  logger.error('Failed to start application', { error: err.message });
+  logger.error('failed to start application', { error: err.message });
   process.exit(1);
 });

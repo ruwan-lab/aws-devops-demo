@@ -1,26 +1,32 @@
-// src/middleware/requestLogger.middleware.js — Request/response logging
+// src/middleware/requestLogger.middleware.js — Structured request logging
 //
-// Logs every incoming HTTP request and its outcome using the application logger.
-// Complements Morgan (which handles console output during development).
+// Logs every HTTP request/response cycle as a single structured JSON line
+// containing request ID, client IP, method, URL, status code, and response
+// time. In development mode also prints a colourised summary.
 
-import logger from '../config/logger.js';
+import logger, { getRequestLogger } from '../config/logger.js';
 
 /**
- * Log the start and finish of every request.
+ * Log the start and finish of every request in structured format.
  */
 export function requestLogger(req, res, next) {
-  const start = Date.now();
+  const start = process.hrtime.bigint();
 
-  // Log when the response finishes
   res.on('finish', () => {
-    const duration = Date.now() - start;
-    const level = res.statusCode >= 400 ? 'warn' : 'info';
+    const durationNs = Number(process.hrtime.bigint() - start);
+    const durationMs = (durationNs / 1e6).toFixed(2);
+    const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info';
 
-    logger.log(level, 'Request completed', {
+    const log = getRequestLogger(logger, req);
+
+    log.log(level, 'request completed', {
       method: req.method,
       url: req.originalUrl,
       status: res.statusCode,
-      duration: `${duration}ms`,
+      responseTimeMs: parseFloat(durationMs),
+      clientIp: req.ip || req.socket.remoteAddress,
+      userAgent: req.get('user-agent') || '-',
+      contentLength: parseInt(res.get('content-length') || '0', 10),
     });
   });
 

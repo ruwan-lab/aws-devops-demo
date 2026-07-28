@@ -1,18 +1,42 @@
-// src/middleware/error.middleware.js — Global error-handling middleware
+// src/middleware/error.middleware.js — Global error-handling (Stage 2)
 //
-// Catches any error that propagates through the Express middleware chain and
-// returns a consistent JSON error response. Also handles 404s for routes that
-// don't match any registered handler.
+// Catches any error that propagates through Express and returns a
+// consistent JSON envelope. Includes the request ID for correlation
+// with logs. In development, the stack trace is included.
 
-import logger from '../config/logger.js';
+import logger, { getRequestLogger } from '../config/logger.js';
+import config from '../config/index.js';
+
+// ---------------------------------------------------------------------------
+// Custom error class
+// ---------------------------------------------------------------------------
 
 /**
- * Global error handler (4-argument signature).
- * Must be registered AFTER all routes.
+ * Application error with an HTTP status code.
+ * Throw this from services/controllers to control the HTTP response.
  */
+export class AppError extends Error {
+  /**
+   * @param {string} message - Human-readable error message
+   * @param {number} statusCode - HTTP status code (default 500)
+   */
+  constructor(message, statusCode = 500) {
+    super(message);
+    this.name = 'AppError';
+    this.statusCode = statusCode;
+    Error.captureStackTrace(this, this.constructor);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Global error handler (4-argument Express signature)
+// ---------------------------------------------------------------------------
+
 export function globalErrorHandler(err, req, res, _next) {
-  // Log the full error for the ops team
-  logger.error('Unhandled error', {
+  const log = getRequestLogger(logger, req);
+
+  // Log the full error with request context
+  log.error('unhandled error', {
     method: req.method,
     url: req.originalUrl,
     error: err.message,
@@ -20,23 +44,31 @@ export function globalErrorHandler(err, req, res, _next) {
   });
 
   // Determine status code
-  const statusCode = err.statusCode || 500;
-  const message =
-    statusCode === 500 ? 'Internal Server Error' : err.message;
+  const statusCode = err.statusCode || err.status || 500;
+  const isDev = config.app.env === 'development';
 
-  res.status(statusCode).json({
+  const body = {
     success: false,
-    error: message,
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
-  });
+    error: statusCode === 500 && !isDev ? 'Internal Server Error' : err.message,
+    requestId: req.requestId || null,
+  };
+
+  // Include stack trace in development
+  if (isDev && err.stack) {
+    body.stack = err.stack.split('\n').map((s) => s.trim());
+  }
+
+  res.status(statusCode).json(body);
 }
 
-/**
- * 404 middleware — catches all unmatched routes.
- * Must be registered AFTER all valid routes but BEFORE the error handler.
- */
-export function notFoundHandler(req, res, _next) {
-  logger.warn('Route not found', {
+// ---------------------------------------------------------------------------
+// 404 handler — catches all unmatched routes
+// ---------------------------------------------------------------------------
+
+export function notFoundHandler(req, res) {
+  const log = getRequestLogger(logger, req);
+
+  log.warn('route not found', {
     method: req.method,
     url: req.originalUrl,
   });
@@ -44,5 +76,34 @@ export function notFoundHandler(req, res, _next) {
   res.status(404).json({
     success: false,
     error: `Route not found: ${req.method} ${req.originalUrl}`,
+    requestId: req.requestId || null,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Validation error handler — formats Joi validation errors
+// ---------------------------------------------------------------------------
+
+export function validationErrorHandler(err, req, res, next) {
+  // Only handle Joi validation errors
+  if (err && err.isJoi) {
+    const log = getRequestLogger(logger, req);
+    log.warn('validation error', {
+      method: req.method,
+      url: req.originalUrl,
+      details: err.details,
+    });
+
+    return res.status(400).json({
+      success: false,
+      error: 'Validation failed',
+      details: err.details.map((d) => ({
+        field: d.path.join('.'),
+        message: d.message,
+      })),
+      requestId: req.requestId || null,
+    });
+  }
+
+  next(err);
 }

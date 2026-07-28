@@ -1,8 +1,8 @@
-// src/app.js — Express application factory
+// src/app.js — Express application factory (Stage 2)
 //
 // Creates and configures the Express application with all middleware,
-// security headers, compression, logging, and routes. Exported as a
-// factory so tests can import a fresh app instance without side effects.
+// security headers, compression, logging, request IDs, and routes.
+// Exported as a factory so tests can import a fresh app instance.
 
 import express from 'express';
 import helmet from 'helmet';
@@ -12,8 +12,13 @@ import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 import config from './config/index.js';
 import routes from './routes/index.js';
+import { requestIdMiddleware } from './middleware/requestId.middleware.js';
 import { requestLogger } from './middleware/requestLogger.middleware.js';
-import { notFoundHandler, globalErrorHandler } from './middleware/error.middleware.js';
+import {
+  notFoundHandler,
+  globalErrorHandler,
+  validationErrorHandler,
+} from './middleware/error.middleware.js';
 
 /**
  * Create a fully-configured Express application.
@@ -23,31 +28,45 @@ export function createApp() {
   const app = express();
 
   // ---------------------------------------------------------------------------
-  // Trust proxy — required when running behind a reverse proxy (Docker, Nginx, ALB)
+  // Hide Express signature
+  // ---------------------------------------------------------------------------
+  app.disable('x-powered-by');
+
+  // ---------------------------------------------------------------------------
+  // Trust proxy — required when running behind Nginx / ALB
   // ---------------------------------------------------------------------------
   app.set('trust proxy', 1);
 
   // ---------------------------------------------------------------------------
+  // Request ID — MUST be first so every downstream handler has req.requestId
+  // ---------------------------------------------------------------------------
+  app.use(requestIdMiddleware);
+
+  // ---------------------------------------------------------------------------
   // Security middleware
   // ---------------------------------------------------------------------------
+  app.use(
+    helmet({
+      // Let Nginx handle some headers; avoid duplicates
+      frameguard: false,
+      hidePoweredBy: true,
+    })
+  );
 
-  // Helmet sets various HTTP headers to protect against well-known web vulnerabilities
-  app.use(helmet());
-
-  // CORS — allows cross-origin requests; locked down in production via env var
+  // CORS
   app.use(
     cors({
       origin: config.cors.origin,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-ID'],
+      exposedHeaders: ['X-Request-ID'],
+      maxAge: 86400,
     })
   );
 
   // ---------------------------------------------------------------------------
   // Performance middleware
   // ---------------------------------------------------------------------------
-
-  // Gzip/deflate compression for response bodies
   app.use(compression());
 
   // ---------------------------------------------------------------------------
@@ -62,11 +81,15 @@ export function createApp() {
       success: false,
       error: 'Too many requests — please try again later',
     },
+    // Use X-Forwarded-For when behind Nginx so client IPs are correct
+    keyGenerator: (req) => {
+      return req.ip || req.socket.remoteAddress;
+    },
   });
   app.use('/api/', limiter);
 
   // ---------------------------------------------------------------------------
-  // Body parsing
+  // Body parsing — limit sizes to prevent oversized payload attacks
   // ---------------------------------------------------------------------------
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -78,7 +101,7 @@ export function createApp() {
   // Morgan — concise HTTP request logging to stdout
   app.use(morgan(config.app.env === 'production' ? 'combined' : 'dev'));
 
-  // Custom structured request logger (Winston-backed)
+  // Custom structured request logger (Winston-backed with request IDs)
   app.use(requestLogger);
 
   // ---------------------------------------------------------------------------
@@ -87,8 +110,12 @@ export function createApp() {
   app.use(routes);
 
   // ---------------------------------------------------------------------------
-  // Error handling (order matters — 404 first, then global catch-all)
+  // Error handling (order matters!)
+  //   1. Validation error formatter
+  //   2. 404 handler
+  //   3. Global catch-all
   // ---------------------------------------------------------------------------
+  app.use(validationErrorHandler);
   app.use(notFoundHandler);
   app.use(globalErrorHandler);
 

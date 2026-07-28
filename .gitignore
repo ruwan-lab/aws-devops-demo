@@ -51,3 +51,6 @@ backend/diag.mjs
 backend/repro.mjs
 backend/repro2.mjs
 backend/e2e.mjs
+backend/diag2.mjs
+backend/check.mjs
+backend/data/_response.txt

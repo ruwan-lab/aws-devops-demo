@@ -1,14 +1,13 @@
 # ==============================================================================
-# Stage 1 — Build Stage
+# Stage 1 — Base / Build Stage
 # ==============================================================================
 # Installs ALL dependencies (including devDependencies) and copies the full
-# source tree so that any build steps (e.g. transpilation, asset bundling)
-# can run here without bloating the final image.
+# source tree. Used as the base for both production and development builds.
 # ==============================================================================
 
-FROM node:22-alpine AS builder
+FROM node:22-alpine AS base
 
-# Create a non-root user early so we can use it in the builder stage too
+# Create non-root user early
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nodejs -u 1001 -G nodejs
 
@@ -16,68 +15,79 @@ WORKDIR /app
 
 # --- Dependency installation ------------------------------------------------
 # Copy package manifests separately to leverage Docker layer caching.
-# When package.json / package-lock.json haven't changed, the `npm ci` layer
-# is reused from cache — making rebuilds nearly instant.
-
 COPY package*.json ./
 
-# Install all dependencies (including dev) in the builder stage.
-# We use --ignore-scripts for a deterministic, smaller install surface.
+# Install all dependencies (including dev). --ignore-scripts prevents
+# postinstall scripts from running, keeping the image deterministic.
 RUN npm ci --ignore-scripts
 
-# --- Source copy -------------------------------------------------------------
-# Copy the rest of the application source. Placed AFTER the dependency layer
-# so source-only changes don't invalidate the npm cache layer.
-
-COPY . .
-
 # ==============================================================================
-# Stage 2 — Production Stage
+# Stage 2 — Production Image (default target)
 # ==============================================================================
-# A clean, minimal runtime image. Contains only production dependencies and
-# the application source. No devDependencies, no build toolchain.
+# Minimal runtime image. Only production deps and app source. Non-root user.
 
-FROM node:22-alpine
+FROM node:22-alpine AS production
 
-# Security: create the same non-root user as in the builder stage
+# Install wget for health checks (tiny, ~100 KB on Alpine)
+RUN apk add --no-cache wget
+
+# Non-root user (same UID/GID as base)
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nodejs -u 1001 -G nodejs
 
 WORKDIR /app
 
-# --- Production dependencies ------------------------------------------------
-# Copy only the production node_modules from the builder.
-COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
+# --- Production node_modules (pruned) ---------------------------------------
+# Copy only the production node_modules from the base stage.
+# Using --chown ensures the non-root user owns the files.
+COPY --from=base --chown=nodejs:nodejs /app/node_modules ./node_modules
 
-# Copy package manifests for reference
-COPY --from=builder --chown=nodejs:nodejs /app/package*.json ./
+# Copy package manifests for metadata
+COPY --from=base --chown=nodejs:nodejs /app/package*.json ./
 
-# Copy application source
-COPY --from=builder --chown=nodejs:nodejs /app/src ./src
+# --- Application source -----------------------------------------------------
+COPY --chown=nodejs:nodejs src/ ./src/
 
 # --- Runtime directories ----------------------------------------------------
-# Create writable directories for data persistence and logs, owned by nodejs.
 RUN mkdir -p /app/data /app/logs && \
     chown -R nodejs:nodejs /app/data /app/logs
 
 # --- Environment ------------------------------------------------------------
-# Set NODE_ENV to production. The app respects this flag (no stack traces in
-# error responses, combined morgan format, etc.).
 ENV NODE_ENV=production
 ENV PORT=3000
 
 # --- Drop privileges --------------------------------------------------------
-# Run as the non-root nodejs user after all file-system setup is complete.
 USER nodejs
 
 # --- Health check -----------------------------------------------------------
-# Docker uses this to decide whether the container is healthy. It polls the
-# health endpoint every 30 seconds and marks the container unhealthy after
-# 3 consecutive failures.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://localhost:3000/api/health || exit 1
 
-# --- Expose and start -------------------------------------------------------
 EXPOSE 3000
 
 CMD ["node", "src/server.js"]
+
+# ==============================================================================
+# Stage 3 — Development Image (use with `docker compose --profile dev`)
+# ==============================================================================
+# Full source tree, devDependencies, and nodemon-style watch via --watch.
+# Source is mounted as a volume by docker-compose; this stage only provides
+# the runtime environment and dependencies.
+
+FROM base AS development
+
+# Copy the full source (will be overridden by volume mount in compose)
+COPY . .
+
+# Create writable directories
+RUN mkdir -p /app/data /app/logs && \
+    chown -R nodejs:nodejs /app/data /app/logs
+
+ENV NODE_ENV=development
+ENV PORT=3000
+
+USER nodejs
+
+EXPOSE 3000
+
+CMD ["node", "--watch", "src/server.js"]

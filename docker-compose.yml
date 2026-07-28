@@ -1,51 +1,95 @@
-# docker-compose.yml — Local development and testing orchestration
+# docker-compose.yml — Stage 2: Two-container production architecture
+#
+# Services:
+#   nginx   — reverse proxy (port 80), handles gzip, security headers, logging
+#   backend — Node.js Express API (port 3000, internal-only network)
 #
 # Run from the project root:
 #   docker compose up --build        Build and start
 #   docker compose up -d             Detached mode
-#   docker compose down              Stop and remove containers
-#   docker compose down -v           Also remove volumes (data, logs)
-#   docker compose logs -f backend   Follow backend logs
+#   docker compose down              Stop and remove
+#   docker compose logs -f           Follow all logs
+#   docker compose logs -f backend   Follow backend logs only
 
 services:
+  # ===========================================================================
+  # Nginx — Reverse Proxy
+  # ===========================================================================
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    container_name: devops-demo-nginx
+    ports:
+      - '80:80'
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'wget', '--no-verbose', '--tries=1', '--spider', 'http://localhost/health']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  # ===========================================================================
+  # Backend — Node.js Express API
+  # ===========================================================================
   backend:
-    # Build context is the backend/ directory
     build:
       context: ./backend
       dockerfile: Dockerfile
-
-    # Container name for easy reference
+      target: production
     container_name: devops-demo-backend
-
-    # Port mapping — host:container
-    ports:
-      - '3000:3000'
-
-    # Environment variables — loaded from .env file in the backend directory
+    # NOT exposed to the host — only reachable through nginx
+    expose:
+      - '3000'
     env_file:
       - ./backend/.env
-
-    # Override / fallback environment variables
     environment:
-      - NODE_ENV=development
+      - NODE_ENV=production
       - PORT=3000
-
-    # Mount volumes for hot-reload during development:
-    #   - Source code → edits appear instantly without rebuild
-    #   - Data directory → tasks survive container restarts
-    #   - Logs directory → persistent log files accessible from the host
     volumes:
-      - ./backend/src:/app/src:ro
-      - ./backend/data:/app/data
-      - ./backend/logs:/app/logs
-
-    # Restart policy — keeps the service alive
+      # Persistent data storage (task data)
+      - backend-data:/app/data
+      # Persistent logs
+      - backend-logs:/app/logs
+    networks:
+      - app-network
     restart: unless-stopped
-
-    # Health check — Docker Compose can use this for `depends_on` conditions
     healthcheck:
       test: ['CMD', 'wget', '--no-verbose', '--tries=1', '--spider', 'http://localhost:3000/api/health']
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+    logging:
+      driver: 'json-file'
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+# =============================================================================
+# Named volumes — persistent storage independent of container lifecycle
+# =============================================================================
+volumes:
+  backend-data:
+    name: devops-demo-data
+  backend-logs:
+    name: devops-demo-logs
+
+# =============================================================================
+# Named network — isolated bridge for inter-container communication
+# =============================================================================
+networks:
+  app-network:
+    name: devops-demo-network
+    driver: bridge

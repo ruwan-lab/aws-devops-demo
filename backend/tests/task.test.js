@@ -49,7 +49,7 @@ afterAll(async () => {
 // ---------------------------------------------------------------------------
 
 describe('Health Endpoints', () => {
-  it('GET /api/health returns UP status', async () => {
+  it('GET /api/health returns UP status with full details', async () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
@@ -58,15 +58,24 @@ describe('Health Endpoints', () => {
     expect(res.body.data.hostname).toBeDefined();
     expect(res.body.data.uptime).toBeDefined();
     expect(res.body.data.timestamp).toBeDefined();
+    expect(res.body.data.environment).toBe('test');
+    expect(res.body.data.memory).toBeDefined();
+    expect(res.body.data.cpu).toBeDefined();
+    expect(res.body.data.nodeVersion).toBeDefined();
   });
 
-  it('GET /api/version returns version info', async () => {
-    const res = await request(app).get('/api/version');
+  it('GET /api/live returns liveness status', async () => {
+    const res = await request(app).get('/api/live');
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.name).toBeDefined();
-    expect(res.body.data.version).toBeDefined();
-    expect(res.body.data.environment).toBe('test');
+    expect(res.body.data.status).toBe('UP');
+  });
+
+  it('GET /api/ready returns readiness status', async () => {
+    const res = await request(app).get('/api/ready');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe('READY');
   });
 });
 
